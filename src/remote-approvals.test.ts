@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { effectiveRemoteApprovals, loadModeConfig } from "./config-load.ts";
-import { EV_COMPLETED, EV_STARTED, EV_SUBMIT, EV_SUBMIT_RESULT, type EventBus, promptUser, type PromptUI } from "./remote-approvals.ts";
+import { describeArgs, EV_COMPLETED, EV_STARTED, EV_SUBMIT, EV_SUBMIT_RESULT, type EventBus, promptUser, type PromptUI } from "./remote-approvals.ts";
 import { REMOTE_APPROVALS_DEFAULTS, type RemoteApprovalsConfig } from "./schema.ts";
 
 // --- fakes ---------------------------------------------------------------------
@@ -354,4 +354,9 @@ test("detail: a select's full subject rides along on started, only when given", 
   assert.equal("detail" in started(bus2), false);
   submit(bus2, started(bus2).requestId, { kind: "select", value: "Deny" });
   await q;
+});
+
+test("describeArgs: a script keeps its lines, short strings inline, the rest as JSON", () => {
+  assert.equal(describeArgs({ code: "a\nb", key: "P-1", n: 2, o: { x: 1 } }), 'code:\na\nb\nkey: P-1\nn: 2\no: {"x":1}');
+  assert.equal(describeArgs({}), "(none)");
 });

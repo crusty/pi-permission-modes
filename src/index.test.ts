@@ -2192,6 +2192,44 @@ test("auto: the project config may raise strictness and add restrict, not pick t
   }
 });
 
+test("remote approvals: a tool prompt carries its arguments, and the calling codemode script for a nested call", { skip }, async () => {
+  const emitted: Array<{ ch: string; data: Record<string, unknown> }> = [];
+  const subs = new Map<string, Array<(d: unknown) => void>>();
+  const events = {
+    on: (ch: string, f: (d: unknown) => void) => {
+      subs.set(ch, [...(subs.get(ch) ?? []), f]);
+      return () => subs.set(ch, (subs.get(ch) ?? []).filter((g) => g !== f));
+    },
+    emit: (ch: string, data: unknown) => {
+      emitted.push({ ch, data: data as Record<string, unknown> });
+      for (const f of subs.get(ch) ?? []) f(data);
+    },
+  };
+  events.on("pi-permission-modes:approval:started", (d) => {
+    const s = d as { requestId: string };
+    queueMicrotask(() => events.emit("pi-permission-modes:approval:submit", { version: 1, requestId: s.requestId, submitId: "x", response: { kind: "select", value: "Allow once" } }));
+  });
+  const h = await setup({ globalConfig: { remoteApprovals: { enabled: true, surfaces: ["tool"] } } });
+  try {
+    (h.pi as unknown as { events: unknown }).events = events;
+    h.ctx.ui.select = (_t: string, _o: string[], opts?: { signal?: AbortSignal }) =>
+      new Promise((resolve) => opts?.signal?.addEventListener("abort", () => resolve(undefined)));
+    const script = "const i = await jira.getIssue({ key: 'P-1' });\nreturn i.summary;";
+    assert.equal(await h.pi.emit("tool_call", { type: "tool_call", toolCallId: "cm1", toolName: "codemode", input: { code: script } }, h.ctx), undefined);
+    assert.equal(
+      await h.pi.emit("tool_call", { type: "tool_call", toolCallId: "n1", parentToolCallId: "cm1", toolName: "mcp__jira__getIssue", input: { key: "P-1", fields: ["summary"] } }, h.ctx),
+      undefined,
+    );
+    const details = emitted.filter((e) => e.ch === "pi-permission-modes:approval:started").map((e) => e.data.detail);
+    assert.deepEqual(details, [
+      `codemode arguments:\ncode:\n${script}`,
+      `mcp__jira__getIssue arguments:\nkey: P-1\nfields: ["summary"]\n\nCalled from codemode:\ncode:\n${script}`,
+    ]);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test("remote approvals: a bash prompt is published on pi.events and a remote Allow once runs it; off by default", { skip }, async () => {
   const bus = new Map<string, Array<(d: unknown) => void>>();
   const emitted: Array<{ ch: string; data: Record<string, unknown> }> = [];

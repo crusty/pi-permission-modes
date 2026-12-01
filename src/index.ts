@@ -84,7 +84,7 @@ import path from "node:path";
 import { docRef, docsDir, docsPromptBlock, piReferencePaths } from "./docs.ts";
 import { withGitHubTokenHelper } from "./git-auth.ts";
 import { askWithSession, BlockedPaths, deniedByUser, type DenyOption, SessionApprovals } from "./approvals.ts";
-import { type EventBus, promptUser } from "./remote-approvals.ts";
+import { describeArgs, type EventBus, promptUser } from "./remote-approvals.ts";
 import { localBindingNote, sandboxAwarenessPrompt } from "./awareness.ts";
 import { PROFILE_GRANT_QUESTION, profileExclusions, profileGrantText } from "./sandbox-win.ts";
 import { type PromptParts, writePromptSections } from "./prompt-sections.ts";
@@ -306,6 +306,8 @@ export default async function (pi: ExtensionAPI) {
   let approvingPlan = false; // setMode called by approvePlan must not ask B
   let approveModeWarned = false;
   const planCalls = new Map<string, string>(); // show_plan toolCallId -> requested path
+  // ponytail: every running call's arguments, so a tool prompt can show what a codemode script calls it with. Dropped at tool_execution_end; a call that never ends lingers until the next session event clears the map.
+  const callArgs = new Map<string, { name: string; input: Record<string, unknown> }>();
   // Live network state: session domain grants/denies and the open toggle. The
   // sandbox-runtime proxy consults it (via net.decide) for every host outside
   // the allowlist, so changes apply instantly — no sandbox re-init.
@@ -635,7 +637,7 @@ export default async function (pi: ExtensionAPI) {
     title: string,
     onForever?: () => void | Promise<void>,
     denyAnd?: DenyOption,
-    judged?: { action: JudgedAction; commands?: Parameters<typeof precheck>[1] },
+    judged?: { action: JudgedAction; commands?: Parameters<typeof precheck>[1]; detail?: string },
   ): Promise<PromptResult> => {
     if (judged && autoConfig(currentMode())) {
       const targets = Array.isArray(target) ? target : [target];
@@ -646,7 +648,7 @@ export default async function (pi: ExtensionAPI) {
       title = `${title} | Auto verdict: ${j.line}`;
     }
     // The title cuts a bash command at 80 chars; a remote device has no tool call above the prompt, so it gets the whole command.
-    const detail = judged?.action.kind === "bash" ? judged.action.command : undefined;
+    const detail = judged?.detail ?? (judged?.action.kind === "bash" ? judged.action.command : undefined);
     const allow = await askWithSession(
       { hasUI: ctx.hasUI, select: (t, o) => selectPrompt(ctx, surface, t, o, { ...(denyAnd ? { choices: { [denyAnd.label]: "Deny and block" } } : {}), detail }) },
       approvals,
@@ -1695,6 +1697,7 @@ export default async function (pi: ExtensionAPI) {
     approvedPlan = approvedPlanOf(sessionBranch(ctx));
     planShownThisRun = false;
     planCalls.clear();
+    callArgs.clear();
     // Per-session scratch directory, created up front so the sandbox profile,
     // the bounds, and the awareness prompt all agree on it. Keyed on the
     // session id (a resumed session finds its files); stale siblings swept.
@@ -1774,6 +1777,7 @@ export default async function (pi: ExtensionAPI) {
     approvedPlan = approvedPlanOf(sessionBranch(ctx));
     planShownThisRun = false;
     planCalls.clear();
+    callArgs.clear();
     const picked = pickMode(ctx, false);
     await setMode(picked.name, ctx, false, picked.fallback);
   });
@@ -1791,6 +1795,7 @@ export default async function (pi: ExtensionAPI) {
     inflightBash.clear();
     pendingPlan = undefined; // restored from the session entries on the next start
     planCalls.clear();
+    callArgs.clear();
     if (event.reason === "reload" && shells && shellsRunning() > 0) {
       // The next instance of this module adopts the shells and the runtime
       // they run under (Handoff); nothing is reset or stopped here.
@@ -1823,6 +1828,7 @@ export default async function (pi: ExtensionAPI) {
   // rendered plan as pending (persisted, so resume and /reload keep it).
   pi.on("tool_execution_end", async (event) => {
     approvedUnsandboxed.delete(event.toolCallId);
+    callArgs.delete(event.toolCallId);
     const requested = planCalls.get(event.toolCallId);
     if (requested === undefined) return;
     planCalls.delete(event.toolCallId);
@@ -1909,6 +1915,7 @@ export default async function (pi: ExtensionAPI) {
     // `input` is a discriminated union across tools; view it loosely (custom
     // tools surface as Record<string, unknown> anyway) and guard each field.
     const input = event.input as Record<string, unknown>;
+    callArgs.set(event.toolCallId, { name: toolName, input });
     if (toolName === "show_plan" && typeof input.path === "string") planCalls.set(event.toolCallId, resolvePlanPath(input.path));
     // Judge the path pi will actually open: `~`, a leading `@`, and `file://`
     // are normalized by pi's file tools before the open (see normalizeToolPath).
@@ -2067,7 +2074,11 @@ export default async function (pi: ExtensionAPI) {
       const decision = decideDetailed(m, "tool", toolName);
       if (decision.action === "deny") return { block: true, reason: decision.reason ?? `Tool "${toolName}" blocked by ${m.label} (see ${docRef("toolsAndSkills")})` };
       if (decision.action === "ask") {
-        const r = await promptAllow(ctx, "tool", toolName, `Tool "${toolName}" - first use in ${m.label}; allow?`, learnForever(ctx, "tool", toolName), undefined, { action: { kind: "tool", name: toolName } });
+        // A remote device sees no tool call: send the arguments, and the calling script for a call a tool made (codemode).
+        const parentId = (event as { parentToolCallId?: string }).parentToolCallId;
+        const parent = parentId ? callArgs.get(parentId) : undefined;
+        const detail = `${toolName} arguments:\n${describeArgs(input)}${parent ? `\n\nCalled from ${parent.name}:\n${describeArgs(parent.input)}` : ""}`;
+        const r = await promptAllow(ctx, "tool", toolName, `Tool "${toolName}" - first use in ${m.label}; allow?`, learnForever(ctx, "tool", toolName), undefined, { action: { kind: "tool", name: toolName }, detail });
         if (!r.allow) return { block: true, reason: r.reason ?? decision.reason ?? deniedByUser(`tool "${toolName}" call`) };
       }
     }

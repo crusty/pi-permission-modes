@@ -26,7 +26,7 @@ the TUI dialog opens.
 | `title` | string | The prompt as the TUI shows it (for bash, the command) |
 | `message` | string | Confirm only: the body text |
 | `options` | string[] | Select only: the options a remote answer may pick, already filtered to `allowedChoices`. The TUI still shows the full list. Always holds at least one Allow option: a prompt with none left is not published |
-| `detail` | string | Select only, optional: the full subject the one-line title shortens (a bash command is cut at 80 characters in the title). A renderer without the TUI's tool call should show it |
+| `detail` | string | Select only, optional: what the one-line title leaves out, for a renderer without the TUI's tool call. A bash prompt: the whole command (the title cuts it at 80 characters). A tool first-use prompt: the call's arguments, and for a call a tool made (a codemode script), `Called from <tool>:` with the calling tool's arguments |
 | `surface` | string | Which prompt this is: a permission surface (`bash`, `edit`, `write`, `read`, `external_directory`, `web_search`, `tool`, `skill`, ...), or `network`, `plan`, `shells`, `sandbox` |
 | `mode` | string | The active permission mode's name |
 | `expiresAt` | number | Epoch milliseconds; a remote answer after this is refused |

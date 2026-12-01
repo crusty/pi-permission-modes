@@ -63,6 +63,14 @@ export type CompletedBy = "local" | "remote" | "timeout" | "dismissed";
 
 type Submit = { version: number; requestId: string; submitId: string; response: unknown; source?: unknown };
 
+/** A tool call's arguments as readable text: multi-line strings (a script) verbatim on their own lines, the rest inline. */
+export function describeArgs(args: Record<string, unknown>): string {
+  const lines = Object.entries(args).map(([k, v]) =>
+    typeof v === "string" ? (v.includes("\n") ? `${k}:\n${v}` : `${k}: ${v}`) : `${k}: ${JSON.stringify(v)}`,
+  );
+  return lines.length > 0 ? lines.join("\n") : "(none)";
+}
+
 /** The remote choice an option label stands for. */
 export function choiceOf(option: string, choices: Record<string, RemoteChoice> | undefined): string {
   return choices?.[option] ?? option;
