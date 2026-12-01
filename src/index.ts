@@ -559,7 +559,7 @@ export default async function (pi: ExtensionAPI) {
     surface: PromptSurface,
     title: string,
     options: string[],
-    extra: { signal?: AbortSignal; choices?: Record<string, RemoteChoice> } = {},
+    extra: { signal?: AbortSignal; choices?: Record<string, RemoteChoice>; detail?: string } = {},
   ): Promise<string | undefined> =>
     promptUser(ctx.ui, (pi as { events?: EventBus }).events, effectiveRemoteApprovals(config.remoteApprovals), { method: "select", title, options, surface, mode: modeName, ...extra });
   const confirmPrompt = (ctx: ExtensionContext, surface: PromptSurface, title: string, message: string): Promise<boolean> =>
@@ -645,8 +645,10 @@ export default async function (pi: ExtensionAPI) {
       if (!j.askInstead) return { allow: false, reason: j.reason };
       title = `${title} | Auto verdict: ${j.line}`;
     }
+    // The title cuts a bash command at 80 chars; a remote device has no tool call above the prompt, so it gets the whole command.
+    const detail = judged?.action.kind === "bash" ? judged.action.command : undefined;
     const allow = await askWithSession(
-      { hasUI: ctx.hasUI, select: (t, o) => selectPrompt(ctx, surface, t, o, denyAnd ? { choices: { [denyAnd.label]: "Deny and block" } } : {}) },
+      { hasUI: ctx.hasUI, select: (t, o) => selectPrompt(ctx, surface, t, o, { ...(denyAnd ? { choices: { [denyAnd.label]: "Deny and block" } } : {}), detail }) },
       approvals,
       modeName,
       surface,

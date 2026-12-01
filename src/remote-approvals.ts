@@ -50,6 +50,8 @@ export interface SelectRequest extends BaseRequest {
   options: string[];
   /** The remote choice an option stands for, when its label is not one itself (e.g. "Accept: ..." → "Allow once"). */
   choices?: Record<string, RemoteChoice>;
+  /** The full subject the one-line title shortens (a bash command), for a remote renderer. The TUI shows it in the tool call. */
+  detail?: string;
 }
 
 export interface ConfirmRequest extends BaseRequest {
@@ -83,7 +85,7 @@ export async function promptUser(
   const allowed = new Set<string>(cfg.allowedChoices);
   const remoteOptions = req.method === "select" ? req.options.filter((o) => allowed.has(choiceOf(o, req.choices))) : undefined;
   // Nothing the phone could approve (a network prompt has no "Allow once"): a deny-only sheet is noise, keep it local.
-  if (remoteOptions && !remoteOptions.some((o) => choiceOf(o, req.choices).startsWith("Allow"))) return local(req.signal);
+  if (req.method === "select" && !remoteOptions!.some((o) => choiceOf(o, req.choices).startsWith("Allow"))) return local(req.signal);
   // Same for a confirm when "Allow once" (its yes) is not allowed remotely.
   if (req.method === "confirm" && !allowed.has("Allow once")) return local(req.signal);
   const requestId = randomUUID();
@@ -156,7 +158,7 @@ export async function promptUser(
     emit(EV_STARTED, {
       method: req.method,
       title: req.title,
-      ...(req.method === "select" ? { options: remoteOptions } : { message: req.message }),
+      ...(req.method === "select" ? { options: remoteOptions, ...(req.detail ? { detail: req.detail } : {}) } : { message: req.message }),
       surface: req.surface,
       mode: req.mode,
       expiresAt,

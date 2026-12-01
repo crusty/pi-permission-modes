@@ -339,3 +339,19 @@ test("nothing to approve remotely (network has no Allow once; confirm without Al
   submit(bus3, started(bus3).requestId, { kind: "select", value: "Allow for session" });
   assert.equal(await q, "Allow for session");
 });
+
+test("detail: a select's full subject rides along on started, only when given", async () => {
+  const bus = fakeBus();
+  const t = fakeUI();
+  const long = "cp -R ~/Library/Caches/trivy/db " + "x".repeat(200);
+  const p = promptUser(t.ui, bus, ON(), { ...bashReq(), detail: long });
+  assert.equal(started(bus).detail, long);
+  assert.equal(t.calls[0].title, "Allow bash: ls"); // the TUI keeps its one-line title
+  t.answer("Deny");
+  await p;
+  const bus2 = fakeBus();
+  const q = promptUser(fakeUI().ui, bus2, ON(), bashReq());
+  assert.equal("detail" in started(bus2), false);
+  submit(bus2, started(bus2).requestId, { kind: "select", value: "Deny" });
+  await q;
+});
