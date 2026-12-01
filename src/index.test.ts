@@ -2191,3 +2191,58 @@ test("auto: the project config may raise strictness and add restrict, not pick t
     h.cleanup();
   }
 });
+
+test("remote approvals: a bash prompt is published on pi.events and a remote Allow once runs it; off by default", { skip }, async () => {
+  const bus = new Map<string, Array<(d: unknown) => void>>();
+  const emitted: Array<{ ch: string; data: Record<string, unknown> }> = [];
+  const events = {
+    on: (ch: string, f: (d: unknown) => void) => {
+      bus.set(ch, [...(bus.get(ch) ?? []), f]);
+      return () => bus.set(ch, (bus.get(ch) ?? []).filter((g) => g !== f));
+    },
+    emit: (ch: string, data: unknown) => {
+      emitted.push({ ch, data: data as Record<string, unknown> });
+      for (const f of bus.get(ch) ?? []) f(data);
+    },
+  };
+  // A TUI dialog that stays open until it is aborted (the remote answer closes it).
+  const hanging = (h: Harness) => {
+    h.ctx.ui.select = (title: string, options: string[], opts?: { signal?: AbortSignal }) => {
+      h.ctx.prompts.push({ title, options });
+      return new Promise((resolve) => opts?.signal?.addEventListener("abort", () => resolve(undefined)));
+    };
+  };
+  // The phone: answers every started prompt with its first option.
+  events.on("pi-permission-modes:approval:started", (d) => {
+    const s = d as { requestId: string; options: string[] };
+    queueMicrotask(() => events.emit("pi-permission-modes:approval:submit", { version: 1, requestId: s.requestId, submitId: "x", response: { kind: "select", value: s.options[0] }, source: "remote-pi:test" }));
+  });
+
+  const h = await setup({ globalConfig: { remoteApprovals: { enabled: true } } });
+  try {
+    (h.pi as unknown as { events: unknown }).events = events;
+    hanging(h);
+    const r = await h.call("bash", { command: "ls" });
+    assert.equal(r, undefined); // allowed
+    const started = emitted.find((e) => e.ch === "pi-permission-modes:approval:started")!.data;
+    assert.equal(started.surface, "bash");
+    assert.deepEqual(started.options, ["Allow once", "Deny"]);
+    assert.ok(h.ctx.prompts.length === 1); // the TUI showed it too
+    assert.ok(h.ctx.notices.some((n) => /Allow once from remote-pi:test/.test(n)));
+    assert.ok(emitted.some((e) => e.ch === "pi-permission-modes:approval:completed" && e.data.answeredBy === "remote"));
+  } finally {
+    h.cleanup();
+  }
+
+  emitted.length = 0;
+  const off = await setup();
+  try {
+    (off.pi as unknown as { events: unknown }).events = events;
+    off.ctx.answers.push("Deny");
+    const r = await off.call("bash", { command: "ls" });
+    assert.equal(r?.block, true);
+    assert.deepEqual(emitted, []); // nothing published when the feature is off
+  } finally {
+    off.cleanup();
+  }
+});

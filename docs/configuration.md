@@ -38,6 +38,7 @@ last fallback).
 | `modes` | object | Mode name to mode definition ([modes.md, Mode fields](modes.md#mode-fields)) |
 | `plan` | object | Plan approval: `approveMode` (default `build`) and `approveMessage` (`{path}` is replaced by the plan path). Global only ([modes.md, Approving a plan](modes.md#approving-a-plan)) |
 | `shells` | object | Background shells: `enabled` (default true), `maxConcurrent` (default 4), `notify` (`wake`, `note`, `none`; default `wake`). A project may only tighten ([shells.md](shells.md#configuration)) |
+| `remoteApprovals` | object | Answer prompts from another device (a paired phone) as well as in the TUI. Off by default; only the global config can turn it on ([Remote approvals](#remote-approvals)) |
 
 Each mode holds a `sandbox` block ([sandbox.md](sandbox.md)) and a
 `permission` block ([permissions.md](permissions.md)).
@@ -65,6 +66,9 @@ as the loader enforces them (`src/config-load.ts`, `tightenSandbox` and
   `notify` (`wake` to `note` to `none`); anything looser is ignored with a
   warning.
   Each is ignored with a warning.
+- In `remoteApprovals` it may set `enabled` to `false`, narrow
+  `allowedChoices` and `surfaces`, or shorten `timeoutMs`; it can never turn
+  remote approvals on. Anything looser is ignored with a warning.
 - Per mode, only `sandbox`, `permission` and `classifier` are read. `label`,
   `color`, `systemPrompt`, `hideTools`, `injectSandboxInfo`, and
   `bypassProtectedPaths` from a project are ignored.
@@ -114,6 +118,41 @@ reach a copy that still carries the old value. Two safeguards cover that:
 To keep an outdated value knowingly, set `"acknowledgeDefaults": "<version>"`
 (the version whose defaults you reviewed against). The warnings stay silent
 until the shipped defaults change again.
+
+## Remote approvals
+
+Every prompt the extension shows (bash, file tools, out-of-project paths,
+network hosts, plan approval, ...) can also be answered from another device,
+for example the Remote Pi phone app through its `pi.events` bridge. The
+prompt stays in the TUI as well; the first answer wins and the other side
+closes. Each remote answer is logged in the TUI as
+`permission-mode: <choice> from <source> - <title>`.
+
+It is off unless the global config turns it on, and the device side has to
+be turned on too (in Remote Pi: `permissionApprovals`).
+
+```json
+{
+  "remoteApprovals": {
+    "enabled": true,
+    "allowedChoices": ["Allow once", "Deny"],
+    "surfaces": ["bash", "edit", "write", "plan"],
+    "timeoutMs": 300000
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Publish prompts for remote answers. Global config only; a project may only set it to `false` |
+| `allowedChoices` | `["Allow once", "Deny"]` | What a remote answer may choose, out of `Allow once`, `Allow for session`, `Allow forever`, `Deny`, `Deny and block`. The device only sees these options; the TUI keeps all of them. Plan approval's Accept counts as `Allow once` and Decline as `Deny`; a yes/no question's yes as `Allow once` and its no as `Deny`. Closing the dialog on the device is a `Deny`. A prompt with no Allow option left after filtering stays on the TUI only: network prompts offer no `Allow once`, so add `Allow for session` to answer them remotely |
+| `surfaces` | `["bash", "edit", "write", "plan"]` | Which prompts are published: any permission surface (`bash`, `edit`, `write`, `read`, `grep`, `find`, `ls`, `external_directory`, `web_search`, `tool`, `skill`, `path`), plus `network` (blocked hosts, `request_network_access`, port exposure), `plan` (plan approval), `shells` (stopping background shells for a switch), and `sandbox` (the Windows install questions) |
+| `timeoutMs` | `300000` | After this long a remote answer is refused and the device's dialog closes; the TUI keeps waiting |
+
+An unknown key or an invalid value turns remote approvals off, with a
+warning. `Allow forever` is never offered remotely unless you list it. The
+events are specified in [remote-events.md](remote-events.md); the threat
+model is in SECURITY.md.
 
 ## Environment variables
 

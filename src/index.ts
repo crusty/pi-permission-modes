@@ -50,7 +50,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import * as piSdk from "@earendil-works/pi-coding-agent";
 import { createBashTool, getAgentDir, getShellConfig } from "@earendil-works/pi-coding-agent";
 import { spawn } from "node:child_process";
-import { effectiveClassifier, effectiveShells } from "./config-load.ts";
+import { effectiveClassifier, effectiveRemoteApprovals, effectiveShells } from "./config-load.ts";
 import { type AdoptedRuntime, killWindowsTree, processViolations } from "./sandbox.ts";
 import { type ExposeEntry, formatEntry, INBOUND_FILE, INBOUND_SOURCE, InboundRouter, inboundPrelude, parseExpose, RELAY_FILE, RELAY_SOURCE, startRelays, withRelay } from "./shells/relay.ts";
 import { describeShell, PROFILE_CHANGED_REASON, readLog, type ShellLaunchArgs, ShellManager, type ShellRecord, STOP_SIGNALS, type StopSignal, tailLines } from "./shells/shells.ts";
@@ -84,6 +84,7 @@ import path from "node:path";
 import { docRef, docsDir, docsPromptBlock, piReferencePaths } from "./docs.ts";
 import { withGitHubTokenHelper } from "./git-auth.ts";
 import { askWithSession, BlockedPaths, deniedByUser, type DenyOption, SessionApprovals } from "./approvals.ts";
+import { type EventBus, promptUser } from "./remote-approvals.ts";
 import { localBindingNote, sandboxAwarenessPrompt } from "./awareness.ts";
 import { PROFILE_GRANT_QUESTION, profileExclusions, profileGrantText } from "./sandbox-win.ts";
 import { type PromptParts, writePromptSections } from "./prompt-sections.ts";
@@ -138,6 +139,8 @@ import {
   type ModeDef,
   PLAN_PROMPT_SENTINEL,
   type PermissionModeConfig,
+  type PromptSurface,
+  type RemoteChoice,
   planModeSystemPrompt,
   type SandboxProfile,
   type Surface,
@@ -546,6 +549,22 @@ export default async function (pi: ExtensionAPI) {
     return refusal(rec, refusalMessage(result.verdict.reason));
   };
 
+  /**
+   * Every dialog goes through these two (src/remote-approvals.ts): the TUI
+   * prompt as always, plus, when remoteApprovals is on for the surface, the
+   * same prompt on pi.events for a remote approver.
+   */
+  const selectPrompt = (
+    ctx: ExtensionContext,
+    surface: PromptSurface,
+    title: string,
+    options: string[],
+    extra: { signal?: AbortSignal; choices?: Record<string, RemoteChoice> } = {},
+  ): Promise<string | undefined> =>
+    promptUser(ctx.ui, (pi as { events?: EventBus }).events, effectiveRemoteApprovals(config.remoteApprovals), { method: "select", title, options, surface, mode: modeName, ...extra });
+  const confirmPrompt = (ctx: ExtensionContext, surface: PromptSurface, title: string, message: string): Promise<boolean> =>
+    promptUser(ctx.ui, (pi as { events?: EventBus }).events, effectiveRemoteApprovals(config.remoteApprovals), { method: "confirm", title, message, surface, mode: modeName });
+
   /** Prompt the user about a blocked host (the connection waits meanwhile). */
   const askNetHost = async (host: string, port: number | undefined): Promise<NetAskResult> => {
     const ctx = uiCtx;
@@ -577,7 +596,7 @@ export default async function (pi: ExtensionAPI) {
     // nothing to apply to, so the prompt is dismissed (denied, not remembered).
     const gone = new AbortController();
     void sandbox.idle().then(() => gone.abort());
-    const choice = await ctx.ui.select(`Network: bash wants to reach ${target} (not in the allowlist) - allow?${verdictLine}`, [
+    const choice = await selectPrompt(ctx, "network", `Network: bash wants to reach ${target} (not in the allowlist) - allow?${verdictLine}`, [
       "Allow for session",
       "Allow forever",
       "Deny",
@@ -627,7 +646,7 @@ export default async function (pi: ExtensionAPI) {
       title = `${title} | Auto verdict: ${j.line}`;
     }
     const allow = await askWithSession(
-      { hasUI: ctx.hasUI, select: (t, o) => ctx.ui.select(t, o) },
+      { hasUI: ctx.hasUI, select: (t, o) => selectPrompt(ctx, surface, t, o, denyAnd ? { choices: { [denyAnd.label]: "Deny and block" } } : {}) },
       approvals,
       modeName,
       surface,
@@ -808,7 +827,9 @@ export default async function (pi: ExtensionAPI) {
     const n = shellsRunning();
     if (!shells || n === 0) return true;
     if (ctx.hasUI) {
-      const yes = await ctx.ui.confirm(
+      const yes = await confirmPrompt(
+        ctx,
+        "shells",
         "Background shells",
         `${n} background shell(s) run under the current sandbox profile; ${what} restarts the sandbox and stops them. Go on?`,
       );
@@ -868,7 +889,9 @@ export default async function (pi: ExtensionAPI) {
     // the switch approvePlan itself performs.
     if (persist && pendingPlan && !approvingPlan && ctx.hasUI && name !== previous && name === approveModeName()) {
       const plan = pendingPlan;
-      const yes = await ctx.ui.confirm(
+      const yes = await confirmPrompt(
+        ctx,
+        "plan",
         `Implement ${plan.path} now?`,
         `Yes sends the approval message to the model. No leaves you in ${m.label} with nothing sent (/plan approve later).`,
       );
@@ -934,7 +957,7 @@ export default async function (pi: ExtensionAPI) {
     try {
       const accept = `Accept: switch to ${target.label} and implement it`;
       const decline = `Decline: keep refining in ${currentMode().label}`;
-      const choice = await ctx.ui.select(`Plan ready: ${plan.path}`, [accept, decline]);
+      const choice = await selectPrompt(ctx, "plan", `Plan ready: ${plan.path}`, [accept, decline], { choices: { [accept]: "Allow once", [decline]: "Deny" } });
       if (choice === accept) await approvePlan(ctx);
       else plan.declined = true;
     } finally {
@@ -1192,7 +1215,7 @@ export default async function (pi: ExtensionAPI) {
             // mode turns it off (a mode that differs is told at the switch).
             const sandboxed = Object.values(config.modes).filter((d) => d.sandbox.enabled);
             const allowLoopback = !(sandboxed.length > 0 && sandboxed.every((d) => d.sandbox.allowLocalBinding === false));
-            const profileGrant = await ctx.ui.confirm(PROFILE_GRANT_QUESTION, profileGrantText());
+            const profileGrant = await confirmPrompt(ctx, "sandbox", PROFILE_GRANT_QUESTION, profileGrantText());
             // The global config's denies inside the profile become exclusions
             // of the grant: recorded once, they cost no session anything.
             const profileExclude = profileExclusions(Object.values(loadGlobalModeConfig(getAgentDir()).modes).map((d) => d.sandbox));
@@ -1224,7 +1247,9 @@ export default async function (pi: ExtensionAPI) {
               } catch (e) {
                 if ((e as { code?: string }).code !== "install_config_conflict") throw e;
                 clearInterval(ticker);
-                const replace = await ctx.ui.confirm(
+                const replace = await confirmPrompt(
+                  ctx,
+                  "sandbox",
                   "Replace the existing sandbox install?",
                   `${e instanceof Error ? e.message : String(e)}\n\nYes installs again with loopback ${allowLoopback ? "open" : "closed"} (one more UAC prompt${profileGrant ? ", then the profile read grant, minutes the first time" : ""}); No leaves the install as it is.`,
                 );
@@ -1400,7 +1425,7 @@ export default async function (pi: ExtensionAPI) {
         for (const e of parsed.entries) {
           if (e.loopback || lanPortsAllowed.has(e.port)) continue;
           const ok = uiCtx?.hasUI
-            ? await uiCtx.ui.confirm("Expose on the network", `Port ${e.port} would answer on every interface of this machine (${e.host}) while the background shell runs. Allow?`)
+            ? await confirmPrompt(uiCtx, "network", "Expose on the network", `Port ${e.port} would answer on every interface of this machine (${e.host}) while the background shell runs. Allow?`)
             : false;
           if (!ok) {
             return text(
@@ -1569,7 +1594,9 @@ export default async function (pi: ExtensionAPI) {
       }
       const pctx = ctx ?? uiCtx;
       if (!pctx?.hasUI) return text("Denied: no interactive user available to approve network access.");
-      const choice = await pctx.ui.select(
+      const choice = await selectPrompt(
+        pctx,
+        "network",
         `Model requests network access to ${need.join(", ")} — ${reason.trim() || "no reason given"}. Allow?`,
         ["Allow for session", "Allow forever", "Deny"],
       );

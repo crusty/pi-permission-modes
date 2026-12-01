@@ -42,6 +42,12 @@ import {
   type PatternValue,
   PLAN_PROMPT_SENTINEL,
   type PermissionModeConfig,
+  PROMPT_SURFACES,
+  type PromptSurface,
+  REMOTE_APPROVALS_DEFAULTS,
+  REMOTE_CHOICES,
+  type RemoteApprovalsConfig,
+  type RemoteChoice,
   type SandboxProfile,
   SHELL_NOTIFY,
   SHELLS_DEFAULTS,
@@ -493,7 +499,8 @@ function mergeGlobal(base: PermissionModeConfig, over: Partial<PermissionModeCon
   if (!hasMode(modes, defaultMode)) defaultMode = cycleOrder[0] ?? base.defaultMode;
   const plan = sanitizePlan(over.plan, onError) ?? base.plan;
   const shells = sanitizeShells(over.shells, "global config", onError) ?? base.shells;
-  return { defaultMode, cycleOrder, modes, ...(plan ? { plan } : {}), ...(shells ? { shells } : {}) };
+  const remoteApprovals = sanitizeRemoteApprovals(over.remoteApprovals, "global config", onError) ?? base.remoteApprovals;
+  return { defaultMode, cycleOrder, modes, ...(plan ? { plan } : {}), ...(shells ? { shells } : {}), ...(remoteApprovals ? { remoteApprovals } : {}) };
 }
 
 /** The longest `classifier.guidance` and `classifier.restrict` texts kept (the prompt is on every verdict). */
@@ -620,6 +627,61 @@ export function tightenShells(base: ShellsConfig | undefined, over: ShellsConfig
   return out;
 }
 
+/**
+ * The top-level `remoteApprovals` block. Fails closed: an unknown key or a
+ * value of the wrong shape turns the feature off (with a warning) instead of
+ * being dropped, so a typo never leaves a looser remote channel than meant.
+ */
+export function sanitizeRemoteApprovals(raw: unknown, where: string, onError: OnError): RemoteApprovalsConfig | undefined {
+  if (raw === undefined) return undefined;
+  const off = (why: string): RemoteApprovalsConfig => {
+    onError(`permission-mode: ${where}: ${why}; remote approvals are off (see ${docRef("remoteApprovals")})`);
+    return { enabled: false };
+  };
+  if (!isPlainObject(raw)) return off("remoteApprovals must be an object");
+  const out: RemoteApprovalsConfig = {};
+  const isListOf = <T extends string>(v: unknown, allowed: readonly string[]): v is T[] => isStringArray(v) && v.every((x) => allowed.includes(x));
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === "enabled" && typeof v === "boolean") out.enabled = v;
+    else if (k === "allowedChoices" && isListOf<RemoteChoice>(v, REMOTE_CHOICES)) out.allowedChoices = [...new Set(v)];
+    else if (k === "surfaces" && isListOf<PromptSurface>(v, PROMPT_SURFACES)) out.surfaces = [...new Set(v)];
+    else if (k === "timeoutMs" && typeof v === "number" && Number.isInteger(v) && v > 0) out.timeoutMs = v;
+    else if (k === "enabled" || k === "allowedChoices" || k === "surfaces" || k === "timeoutMs") return off(`remoteApprovals.${k} has the wrong type or an unknown value`);
+    else return off(`unknown key remoteApprovals.${k}`);
+  }
+  return out;
+}
+
+/** The `remoteApprovals` block with the defaults filled in. */
+export function effectiveRemoteApprovals(cfg: RemoteApprovalsConfig | undefined): Required<RemoteApprovalsConfig> {
+  return { ...REMOTE_APPROVALS_DEFAULTS, ...cfg };
+}
+
+/**
+ * A project's `remoteApprovals` may only tighten: turn the feature off,
+ * narrow `allowedChoices` and `surfaces`, shorten `timeoutMs`. It can never
+ * turn the feature on or add a choice or a surface.
+ */
+export function tightenRemoteApprovals(base: RemoteApprovalsConfig | undefined, over: RemoteApprovalsConfig, onError: OnError): RemoteApprovalsConfig {
+  const eff = effectiveRemoteApprovals(base);
+  const out: RemoteApprovalsConfig = { ...base };
+  const loosen = (k: string) => onError(`permission-mode: project config cannot loosen remoteApprovals.${k}; ignoring (see ${docRef("projectConfig")})`);
+  if (over.enabled === false) out.enabled = false;
+  else if (over.enabled === true && !eff.enabled) loosen("enabled");
+  for (const k of ["allowedChoices", "surfaces"] as const) {
+    const list = over[k] as string[] | undefined;
+    if (list === undefined) continue;
+    const allowed = eff[k] as string[];
+    if (list.some((x) => !allowed.includes(x))) loosen(k);
+    (out as Record<string, unknown>)[k] = list.filter((x) => allowed.includes(x));
+  }
+  if (over.timeoutMs !== undefined) {
+    if (over.timeoutMs <= eff.timeoutMs) out.timeoutMs = over.timeoutMs;
+    else loosen("timeoutMs");
+  }
+  return out;
+}
+
 /** The top-level `plan` block: string fields only, anything else dropped with a warning. */
 function sanitizePlan(raw: unknown, onError: OnError): PlanApprovalConfig | undefined {
   if (raw === undefined) return undefined;
@@ -720,6 +782,10 @@ function applyProject(config: PermissionModeConfig, project: unknown, onError: O
   if (project.shells !== undefined) {
     const over = sanitizeShells(project.shells, "project config", onError);
     if (over) config.shells = tightenShells(config.shells, over, onError);
+  }
+  if (project.remoteApprovals !== undefined) {
+    const over = sanitizeRemoteApprovals(project.remoteApprovals, "project config", onError);
+    if (over) config.remoteApprovals = tightenRemoteApprovals(config.remoteApprovals, over, onError);
   }
   if (project.modes !== undefined && !isPlainObject(project.modes)) {
     onError("permission-mode: project config modes must be an object; ignoring");

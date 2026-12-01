@@ -74,6 +74,40 @@
           "description": "How the model learns that a shell ended: wake = a turn of its own (default), note = a note in the next turn, none = it polls with bash_output."
         }
       }
+    },
+    "remoteApprovals": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Answer prompts from another device (e.g. the Remote Pi phone app) over pi.events, as well as in the TUI. Off by default. Global config; a project may only tighten (enabled false, fewer choices or surfaces, a shorter timeout). An unknown key or invalid value turns it off.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Publish prompts for remote answers. Default false."
+        },
+        "allowedChoices": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["Allow once", "Allow for session", "Allow forever", "Deny", "Deny and block"]
+          },
+          "description": "What a remote answer may choose. Default [\"Allow once\", \"Deny\"]."
+        },
+        "surfaces": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["path", "external_directory", "read", "write", "edit", "grep", "find", "ls", "bash", "web_search", "tool", "skill", "network", "plan", "shells", "sandbox"]
+          },
+          "description": "Which prompts are published. Default [\"bash\", \"edit\", \"write\", \"plan\"]."
+        },
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Remote answers are refused after this many milliseconds; the TUI keeps waiting. Default 300000."
+        }
+      }
     }
   },
   "$defs": {

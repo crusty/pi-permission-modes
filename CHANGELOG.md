@@ -7,6 +7,17 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 
 ### Added
+- **Remote approvals.** Prompts can be answered from another device as well
+  as in the TUI, for example from the Remote Pi phone app. With
+  `remoteApprovals.enabled` in the global config (off by default), every
+  prompt on a listed surface (`bash`, `edit`, `write`, `plan` by default) is
+  published on `pi.events`; the first valid answer wins and the other side
+  closes. A remote answer is limited to `allowedChoices` (`Allow once`,
+  `Deny` by default) and refused after `timeoutMs`; every remote answer is
+  logged in the TUI. A project config may only turn it off or narrow it; an
+  unknown key or invalid value turns it off. Every dialog now goes through
+  one helper (`src/remote-approvals.ts`). Event contract:
+  `docs/remote-events.md`.
 - **Auto mode.** A fifth stock mode between Build and YOLO: Build, but what
   Build would ask you about (a bash escape, a file tool outside the project,
   a host outside the allowlist, a web search, a first-use tool or skill) is

@@ -19,6 +19,7 @@ shape of the code.
 | `src/config-load.ts` | Layered `permission-mode.json` loader: stock, global (full authority), project (tighten-only); `profileToConfig`; "Allow forever" persistence |
 | `src/config-audit.ts` | Outdated-default detection against `defaults-history.json`, the once-per-upgrade notice |
 | `src/approvals.ts` | Session-scoped "Allow for session" store and the prompt |
+| `src/remote-approvals.ts` | `promptUser`, the one way a dialog opens: the TUI prompt, plus, when `remoteApprovals` is on, the same prompt on `pi.events` for a remote approver ([remote-events.md](remote-events.md)) |
 | `src/sandbox.ts` | `SandboxController`: runtime lifecycle, per-mode profile, per-command wrap, violation reporting, placeholder cleanup |
 | `src/network.ts` | Session network state: grants, denies, the open toggle, the live host prompt |
 | `src/awareness.ts` | The `## Sandbox & permissions` system-prompt section (pure) |
@@ -91,6 +92,10 @@ shape of the code.
   API; `sandbox.ts` is the only place that talks to the runtime.
 - **The session scratch directory is always writable and in-bounds**, even
   when a config drops `/tmp/pi`; the awareness text must stay truthful.
+- **Every dialog goes through `promptUser`.** `index.ts` calls
+  `selectPrompt` / `confirmPrompt`, never `ctx.ui.select` / `ctx.ui.confirm`
+  directly (`src/remote-approvals.test.ts` fails otherwise), so a new prompt
+  is covered by remote approvals and their tighten-only rules.
 - **Hints carry documentation references.** Every message that explains a
   limit points at a `docs/<file>#<section>` through `src/docs.ts`
   (`DOC_REFS`), and `src/docs.test.ts` fails when a reference does not

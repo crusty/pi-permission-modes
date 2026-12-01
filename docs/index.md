@@ -14,6 +14,7 @@ what you read to change the configuration.
 | Allow a host, understand the live network prompt and `/net`, authenticate git inside the sandbox | [network.md](network.md) |
 | Fix an error message: bubblewrap namespaces, sandbox unavailable, SSH, silent failures, `git add -A`, the Windows install and self-check | [troubleshooting.md](troubleshooting.md) |
 | Run a dev server, a watcher or a long build in the background: `run_in_background`, `bash_output`, `kill_shell`, `/shells`, port exposure | [shells.md](shells.md) |
+| Answer prompts from your phone, or write a bridge for another device: the `pi.events` contract | [remote-events.md](remote-events.md) |
 | Fork or contribute: module layout, the decision flow, invariants, how to add a config key | [architecture.md](architecture.md) |
 
 Related files in the repository root: [SECURITY.md](../SECURITY.md) (threat

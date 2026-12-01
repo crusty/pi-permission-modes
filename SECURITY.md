@@ -282,6 +282,22 @@ you can rely on it appropriately. The reference for every setting is in
   The sandbox then allows the read unless `denyRead` covers the target;
   keep secrets in `denyRead` (or use a strict-home mode) rather than
   relying on the prompt.
+- **Remote approvals are a second answer channel, opt-in and visible.**
+  With `remoteApprovals.enabled` in the global config (off by default; a
+  project config can only turn it off or narrow it), every prompt on a
+  listed surface is published on pi's in-process event bus, and an answer
+  on that bus resolves it like a TUI answer. Any extension pi loads runs in
+  the same process and could already patch the prompts themselves, so this
+  adds no new class of attacker; it adds a documented, auditable path. What
+  limits it: a remote answer can only pick from `allowedChoices` (`Allow
+  once` and `Deny` by default, never `Allow forever` unless you list it),
+  for a prompt that is open, before `timeoutMs`, with the contract's
+  version; everything else is refused or ignored. Every accepted remote
+  answer is printed in the TUI with the source the bridge named. The source
+  is what the bridge claims; who may answer at all is the bridge's
+  responsibility (Remote Pi accepts answers from paired owner devices only,
+  never from mesh agents). Treat enabling it as giving that device the
+  choices you allow ([docs/remote-events.md](docs/remote-events.md)).
 - **Violation reports are best effort.** The `<sandbox_violations>` block is
   diagnostic output for the model, gathered by observers that run beside the
   sandbox (a seccomp write observer on Linux, the system sandbox log on

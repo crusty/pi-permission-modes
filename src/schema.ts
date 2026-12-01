@@ -250,6 +250,38 @@ export interface ShellsConfig {
 
 export const SHELLS_DEFAULTS: Required<ShellsConfig> = { enabled: true, maxConcurrent: 4, notify: "wake" };
 
+/**
+ * The choices a remote answer (src/remote-approvals.ts) can stand for. Every
+ * prompt option maps onto one of them; a confirm counts as "Allow once" (yes)
+ * or "Deny" (no, or a dismissed remote dialog).
+ */
+export const REMOTE_CHOICES = ["Allow once", "Allow for session", "Allow forever", "Deny", "Deny and block"] as const;
+export type RemoteChoice = (typeof REMOTE_CHOICES)[number];
+
+/**
+ * The prompts that may be published to a remote approver: the permission
+ * surfaces plus the dialogs that are not a surface ask (network hosts and
+ * port exposure, plan approval, background shells, the Windows sandbox
+ * install).
+ */
+export const PROMPT_SURFACES = [...SURFACES, "network", "plan", "shells", "sandbox"] as const;
+export type PromptSurface = Surface | "network" | "plan" | "shells" | "sandbox";
+
+/** Answering prompts from another device over pi.events (docs/remote-events.md). Global config; a project may only tighten. */
+export interface RemoteApprovalsConfig {
+  enabled?: boolean;
+  allowedChoices?: RemoteChoice[];
+  surfaces?: PromptSurface[];
+  timeoutMs?: number;
+}
+
+export const REMOTE_APPROVALS_DEFAULTS: Required<RemoteApprovalsConfig> = {
+  enabled: false,
+  allowedChoices: ["Allow once", "Deny"],
+  surfaces: ["bash", "edit", "write", "plan"],
+  timeoutMs: 300_000,
+};
+
 /** Top-level config: the mode registry plus cycle/default metadata. */
 export interface PermissionModeConfig {
   $schema?: string;
@@ -261,6 +293,8 @@ export interface PermissionModeConfig {
   plan?: PlanApprovalConfig;
   /** Background shells. Global config; a project may only tighten. */
   shells?: ShellsConfig;
+  /** Remote approvals (src/remote-approvals.ts). Global config; a project may only tighten. Off by default. */
+  remoteApprovals?: RemoteApprovalsConfig;
 }
 
 /** Sentinel a mode's `systemPrompt` can use to request the Plan-mode prompt. */
